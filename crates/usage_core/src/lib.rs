@@ -3,6 +3,7 @@ mod codex;
 #[cfg(any(windows, test))]
 mod codex_live;
 mod history;
+mod kimi;
 mod time_logic;
 mod zcode;
 
@@ -10,6 +11,7 @@ pub use time_logic::{UsageCorePeakPosition, UsageCorePeakSettings};
 
 use claude::{load_claude, load_claude_next_reset, newest_claude_cache};
 use codex::load_codex;
+use kimi::load_kimi;
 use zcode::load_zcode;
 
 pub const MAX_HISTORY_POINTS: usize = 128;
@@ -61,13 +63,16 @@ pub struct UsageCoreSnapshot {
     pub zcode_5h_limit_units: i64,
     pub zcode_7d_used_units: i64,
     pub zcode_7d_limit_units: i64,
+    pub kimi_5h: UsageCoreMetric,
+    pub kimi_7d: UsageCoreMetric,
 }
 
 /// Writes a fixed-size snapshot into caller-owned memory. Claude is read from
 /// local application data. On Windows, Codex reads authenticated usage over
 /// HTTPS with rustls without launching a subprocess; its fresh local JSONL data is
 /// used only if that request is unavailable. ZCode usage comes from the
-/// latest z.ai quota response, kept locally between requests.
+/// latest z.ai quota response, kept locally between requests. Kimi Code reads
+/// its usage endpoint with the existing access token and never refreshes it.
 #[unsafe(no_mangle)]
 /// # Safety
 /// `out` must be a valid, writable pointer to a `UsageCoreSnapshot`.
@@ -81,6 +86,7 @@ pub unsafe extern "C" fn usage_core_refresh(out: *mut UsageCoreSnapshot) -> i32 
         .unwrap_or_default();
     let codex_7d = load_codex();
     let zcode = load_zcode();
+    let kimi = load_kimi();
     // SAFETY: null was checked above; the ABI requires a writable snapshot.
     unsafe {
         *out = UsageCoreSnapshot {
@@ -95,6 +101,8 @@ pub unsafe extern "C" fn usage_core_refresh(out: *mut UsageCoreSnapshot) -> i32 
             zcode_5h_limit_units: zcode.five_hour_limit_units,
             zcode_7d_used_units: zcode.seven_day_used_units,
             zcode_7d_limit_units: zcode.seven_day_limit_units,
+            kimi_5h: kimi.five_hour,
+            kimi_7d: kimi.seven_day,
         };
     }
     1
@@ -116,7 +124,8 @@ mod abi_tests {
             6240
         );
         assert_eq!(offset_of!(UsageCoreSnapshot, zcode_5h), 6248);
-        assert_eq!(size_of::<UsageCoreSnapshot>(), 10448);
+        assert_eq!(offset_of!(UsageCoreSnapshot, kimi_5h), 10448);
+        assert_eq!(size_of::<UsageCoreSnapshot>(), 14608);
         assert_eq!(unsafe { usage_core_refresh(std::ptr::null_mut()) }, 0);
     }
 }

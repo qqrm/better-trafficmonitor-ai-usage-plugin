@@ -9,6 +9,7 @@ new compatible feature, and a major bump for a breaking change.
 Keep every version source synchronized before the build:
 
 - `crates/usage_core/Cargo.toml`
+- `crates/native_contract_tests/Cargo.toml` (the exact `usage_core` dependency version)
 - `src/BetterTrafficMonitorAiUsage/BetterTrafficMonitorAiUsage.rc` (`FILEVERSION`,
   `PRODUCTVERSION`, and their string values)
 - `src/BetterTrafficMonitorAiUsage/BetterTrafficMonitorAiUsagePlugin.cpp`

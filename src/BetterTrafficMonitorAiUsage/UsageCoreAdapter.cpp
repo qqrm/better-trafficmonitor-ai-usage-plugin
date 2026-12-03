@@ -66,6 +66,8 @@ const UsageCoreMetric& CUsageCoreAdapter::MetricFor(UsageWindow window) const
     case UsageWindow::Codex7d: return m_snapshot.codex_7d;
     case UsageWindow::ZCode5h: return m_snapshot.zcode_5h;
     case UsageWindow::ZCode7d: return m_snapshot.zcode_7d;
+    case UsageWindow::Kimi5h: return m_snapshot.kimi_5h;
+    case UsageWindow::Kimi7d: return m_snapshot.kimi_7d;
     }
     return m_snapshot.codex_7d;
 }

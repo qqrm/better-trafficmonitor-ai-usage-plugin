@@ -6,7 +6,7 @@ static_assert(sizeof(UsageCoreHistoryPoint) == 16);
 static_assert(sizeof(UsageCoreMetric) == 2080);
 static_assert(alignof(UsageCoreMetric) == 8);
 static_assert(offsetof(UsageCoreMetric, history) == 32);
-static_assert(sizeof(UsageCoreSnapshot) == 10448);
+static_assert(sizeof(UsageCoreSnapshot) == 14608);
 static_assert(sizeof(UsageCorePeakSettings) == 20);
 static_assert(sizeof(UsageCorePeakPosition) == 24);
 static_assert(offsetof(UsageCorePeakPosition, intensity) == 16);
