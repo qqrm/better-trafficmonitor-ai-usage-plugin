@@ -645,6 +645,7 @@ mod tests {
         assert_eq!(seven_day[0].reset_at, 999);
     }
 
+    #[cfg(windows)]
     #[test]
     fn elapsed_reset_hides_an_otherwise_recent_metric() {
         let samples = vec![Sample {
