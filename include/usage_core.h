@@ -31,6 +31,8 @@ typedef struct UsageCoreSnapshot {
     int64_t zcode_5h_limit_units;
     int64_t zcode_7d_used_units;
     int64_t zcode_7d_limit_units;
+    UsageCoreMetric kimi_5h;
+    UsageCoreMetric kimi_7d;
 } UsageCoreSnapshot;
 
 typedef struct UsageCorePeakSettings {

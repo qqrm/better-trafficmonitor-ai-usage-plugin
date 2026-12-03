@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-enum class UsageWindow { Claude5h, Claude7d, Codex7d, ZCode5h, ZCode7d };
+enum class UsageWindow { Claude5h, Claude7d, Codex7d, ZCode5h, ZCode7d, Kimi5h, Kimi7d };
 
 struct UsageMetric {
     bool available{};

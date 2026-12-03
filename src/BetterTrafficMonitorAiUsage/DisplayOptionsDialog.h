@@ -9,7 +9,7 @@ public:
     CDisplayOptionsDialog(int graph_mode, int single_item_layout, int color_mode, bool claude_weekly_first,
         bool zcode_peak_enabled, int zcode_peak_start_minute, int zcode_peak_end_minute,
         int zcode_peak_utc_offset_minutes, bool zcode_peak_weekdays_only,
-        bool show_claude, bool show_codex, bool show_zcode, CWnd* parent = nullptr);
+        bool show_claude, bool show_codex, bool show_zcode, bool show_kimi_code, CWnd* parent = nullptr);
 
     int GraphMode() const { return m_graph_mode; }
     int SingleItemLayout() const { return m_single_item_layout; }
@@ -23,6 +23,7 @@ public:
     bool ShowClaude() const { return m_show_claude; }
     bool ShowCodex() const { return m_show_codex; }
     bool ShowZCode() const { return m_show_zcode; }
+    bool ShowKimiCode() const { return m_show_kimi_code; }
 
 protected:
     BOOL OnInitDialog() override;
@@ -41,4 +42,5 @@ private:
     bool m_show_claude{};
     bool m_show_codex{};
     bool m_show_zcode{};
+    bool m_show_kimi_code{};
 };

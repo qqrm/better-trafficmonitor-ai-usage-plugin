@@ -105,13 +105,13 @@ int wmain(int argc, wchar_t** argv)
         plugin->OnInitialize(nullptr);
         SmokeHost host(argv[2]);
         plugin->OnInitialize(&host);
-        for (const int invalid : { INT_MIN, -1, 3, INT_MAX })
+        for (const int invalid : { INT_MIN, -1, 4, INT_MAX })
             Require(plugin->GetItem(invalid) == nullptr, "out-of-range item index did not return null");
 
         Canvas canvas;
         canvas.Create();
         std::set<std::wstring> identifiers;
-        for (int index = 0; index < 3; ++index)
+        for (int index = 0; index < 4; ++index)
         {
             IPluginItem* item = plugin->GetItem(index);
             if (item == nullptr) throw std::runtime_error("configured provider item is missing");
@@ -134,6 +134,7 @@ int wmain(int argc, wchar_t** argv)
                     [](DWORD pixel) { return pixel != sentinel; }), "DrawItem painted no pixels");
             }
         }
+        Require(identifiers.contains(L"BetterKimiCodeUsage5Hours"), "Kimi Code item is missing");
         Require(plugin->GetTooltipInfo() != nullptr, "tooltip is null");
 
         const std::wstring config = std::wstring(argv[2]) + L"\\BetterTrafficMonitorAiUsage.ini";
@@ -142,7 +143,7 @@ int wmain(int argc, wchar_t** argv)
         plugin->OnInitialize(&host);
         Require(plugin->GetItem(0) != nullptr && std::wstring(plugin->GetItem(0)->GetItemId()) == L"BetterCodexUsage7Days",
             "hidden provider still occupies the first item slot");
-        Require(plugin->GetItem(1) != nullptr && plugin->GetItem(2) == nullptr,
+        Require(plugin->GetItem(1) != nullptr && plugin->GetItem(2) != nullptr && plugin->GetItem(3) == nullptr,
             "provider visibility did not update item bounds");
         std::cout << "PASS production DLL: factory, API, version, index bounds, provider IDs, "
                      "initialization, cached text, GDI drawing, visibility configuration\n";

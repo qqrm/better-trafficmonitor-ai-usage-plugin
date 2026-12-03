@@ -18,6 +18,7 @@ enum class UsageProvider
     Claude,
     Codex,
     ZCode,
+    KimiCode,
 };
 
 enum class GraphDisplayMode
@@ -50,6 +51,7 @@ std::atomic_bool g_claude_weekly_first{ true };
 std::atomic_bool g_show_claude{ true };
 std::atomic_bool g_show_codex{ true };
 std::atomic_bool g_show_zcode{ true };
+std::atomic_bool g_show_kimi_code{ true };
 // z.ai charges 3x credits for GLM during weekday peak hours in its local
 // time zone; the widget turns red inside the configured window.
 std::atomic_bool g_zcode_peak_enabled{ true };
@@ -112,6 +114,13 @@ UsageDrawStyle GetUsageDrawStyle(UsageProvider provider, bool dark_mode)
         return dark_mode
             ? UsageDrawStyle{ RGB(96, 172, 240), RGB(48, 56, 68), RGB(90, 106, 128), RGB(238, 244, 252), RGB(238, 244, 252), RGB(138, 154, 176), RGB(78, 92, 112) }
             : UsageDrawStyle{ RGB(28, 110, 196), RGB(230, 236, 244), RGB(160, 174, 192), RGB(28, 40, 56), RGB(28, 40, 56), RGB(120, 134, 152), RGB(198, 208, 222) };
+    }
+
+    if (provider == UsageProvider::KimiCode)
+    {
+        return dark_mode
+            ? UsageDrawStyle{ RGB(174, 147, 235), RGB(60, 53, 76), RGB(110, 96, 142), RGB(246, 242, 252), RGB(246, 242, 252), RGB(161, 147, 187), RGB(91, 79, 116) }
+            : UsageDrawStyle{ RGB(112, 75, 180), RGB(237, 232, 246), RGB(174, 158, 199), RGB(48, 34, 70), RGB(48, 34, 70), RGB(130, 111, 158), RGB(211, 200, 228) };
     }
 
     return dark_mode
@@ -234,14 +243,17 @@ UsageTextColumns GetUsageTextColumns(
     const std::wstring& five_hour_text,
     const std::wstring& five_hour_reset_text,
     const std::wstring& codex_weekly_text,
-    const std::wstring& zcode_weekly_text)
+    const std::wstring& zcode_weekly_text,
+    const std::wstring& kimi_weekly_text)
 {
     constexpr int gap = 3;
     const int five_hour_width = MeasureTextWidth(pDC, five_hour_text.c_str());
     const int five_hour_reset_width = MeasureTextWidth(pDC, five_hour_reset_text.c_str());
     const int weekly_width = max(
-        MeasureTextWidth(pDC, codex_weekly_text.c_str()),
-        MeasureTextWidth(pDC, zcode_weekly_text.c_str()));
+        MeasureTextWidth(pDC, kimi_weekly_text.c_str()),
+        max(
+            MeasureTextWidth(pDC, codex_weekly_text.c_str()),
+            MeasureTextWidth(pDC, zcode_weekly_text.c_str())));
     const int separator_width = MeasureTextWidth(pDC, L"/");
     const int first_separator_left = left + five_hour_width + gap;
     const int five_hour_reset_left = first_separator_left + separator_width + gap;
@@ -396,6 +408,24 @@ void BlendSurface(CDC* target, const CRect& destination, const DibSurface& sourc
         source.Dc(), 0, 0, source.Width(), source.Height(), blend);
 }
 
+double DistanceToSegmentSquared(double px, double py, double ax, double ay, double bx, double by)
+{
+    const double dx = bx - ax;
+    const double dy = by - ay;
+    const double t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+    const double x = ax + t * dx;
+    const double y = ay + t * dy;
+    return (px - x) * (px - x) + (py - y) * (py - y);
+}
+
+bool IsKimiCodeMarkPixel(double x, double y)
+{
+    constexpr double radius_squared = 2.7 * 2.7;
+    return (x >= 6 && x <= 11 && y >= 5 && y <= 27)
+        || DistanceToSegmentSquared(x, y, 11, 17, 25, 5) <= radius_squared
+        || DistanceToSegmentSquared(x, y, 11, 15, 26, 27) <= radius_squared;
+}
+
 void DrawProviderMark(CDC* pDC, UsageProvider provider, const CRect& rect, COLORREF color)
 {
     if (pDC == nullptr || rect.IsRectEmpty())
@@ -408,8 +438,27 @@ void DrawProviderMark(CDC* pDC, UsageProvider provider, const CRect& rect, COLOR
     const std::uint8_t* alpha_mask = provider == UsageProvider::Claude
         ? CLAUDE_MARK_ALPHA
         : (provider == UsageProvider::ZCode ? ZAI_MARK_ALPHA : OPENAI_MARK_ALPHA);
-    for (int index = 0; index < PROVIDER_MARK_SIZE * PROVIDER_MARK_SIZE; ++index)
-        surface.Pixels()[index] = PremultipliedPixel(color, alpha_mask[index]);
+    for (int y = 0; y < PROVIDER_MARK_SIZE; ++y)
+    {
+        for (int x = 0; x < PROVIDER_MARK_SIZE; ++x)
+        {
+            std::uint8_t alpha = alpha_mask[y * PROVIDER_MARK_SIZE + x];
+            if (provider == UsageProvider::KimiCode)
+            {
+                int covered{};
+                for (int sample_y = 0; sample_y < 4; ++sample_y)
+                {
+                    for (int sample_x = 0; sample_x < 4; ++sample_x)
+                    {
+                        if (IsKimiCodeMarkPixel(x + (sample_x + 0.5) / 4, y + (sample_y + 0.5) / 4))
+                            ++covered;
+                    }
+                }
+                alpha = static_cast<std::uint8_t>(covered * 255 / 16);
+            }
+            surface.Pixels()[y * PROVIDER_MARK_SIZE + x] = PremultipliedPixel(color, alpha);
+        }
+    }
     BlendSurface(pDC, rect, surface);
 }
 
@@ -766,7 +815,7 @@ void DrawCodexOverview(CDC* pDC, int x, int y, int w, int h, bool dark_mode)
     const std::wstring zcode_five_hour_reset_text = FormatTimeUntilReset(zcode_five_hour.reset_at_unix_seconds);
     const std::wstring zcode_weekly_text = FormatDisplayedPercentage(zcode_seven_day.available, zcode_seven_day.percentage);
     const UsageTextColumns columns = GetUsageTextColumns(
-        pDC, lane_rect.left + 3, zcode_five_hour_text, zcode_five_hour_reset_text, weekly_text, zcode_weekly_text);
+        pDC, lane_rect.left + 3, zcode_five_hour_text, zcode_five_hour_reset_text, weekly_text, zcode_weekly_text, L"--");
     const std::wstring reset_text = FormatTimeUntilReset(metric.reset_at_unix_seconds);
     const int old_bk_mode = pDC->SetBkMode(TRANSPARENT);
     CRect text_rect(lane_rect.left, lane_rect.top, lane_rect.right - 3, lane_rect.bottom);
@@ -846,7 +895,7 @@ void DrawZCodeOverview(CDC* pDC, int x, int y, int w, int h, bool dark_mode)
     const std::wstring codex_weekly_text = FormatDisplayedPercentage(codex_seven_day.available, codex_seven_day.percentage);
     const std::wstring five_hour_reset_text = FormatTimeUntilReset(five_hour.reset_at_unix_seconds);
     const UsageTextColumns columns = GetUsageTextColumns(
-        pDC, lane_rect.left + 3, five_hour_text, five_hour_reset_text, codex_weekly_text, seven_day_text);
+        pDC, lane_rect.left + 3, five_hour_text, five_hour_reset_text, codex_weekly_text, seven_day_text, L"--");
     const int old_bk_mode = pDC->SetBkMode(TRANSPARENT);
     CRect text_rect(lane_rect.left, lane_rect.top, lane_rect.right - 3, lane_rect.bottom);
     COLORREF old_text_color = pDC->SetTextColor(five_hour.available ? five_hour_color : style.unavailable_text);
@@ -890,6 +939,101 @@ void DrawZCodeOverview(CDC* pDC, int x, int y, int w, int h, bool dark_mode)
             pDC->SetTextColor(five_hour.available ? five_hour_color : style.unavailable_text);
             pDC->DrawTextW(multiplier_text, -1, &multiplier_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
+    }
+
+    pDC->SetTextColor(old_text_color);
+    pDC->SetBkMode(old_bk_mode);
+}
+
+std::wstring FormatKimiCodeLimitDetails(const UsageMetric& metric)
+{
+    if (!metric.available)
+        return L"unavailable (no recent Kimi Code quota response)";
+    return FormatLimitDetails(metric);
+}
+
+void DrawUnavailableProvider(CDC* pDC, UsageProvider provider, bool dark_mode, int x, int y, int w, int h)
+{
+    if (pDC == nullptr || w <= 0 || h <= 0)
+        return;
+
+    const UsageDrawStyle style = GetUsageDrawStyle(provider, dark_mode);
+    const CRect item_rect = StableContentRect(x, y, w, h);
+    const int icon_size = max(10, min(14, item_rect.Height() - 2));
+    const int icon_top = item_rect.top + (item_rect.Height() - icon_size) / 2;
+    DrawProviderMark(pDC, provider, CRect(item_rect.left, icon_top, item_rect.left + icon_size, icon_top + icon_size), style.unavailable_text);
+
+    const int old_bk_mode = pDC->SetBkMode(TRANSPARENT);
+    const COLORREF old_text_color = pDC->SetTextColor(style.unavailable_text);
+    CRect text_rect(item_rect.left + icon_size + 3, item_rect.top, item_rect.right, item_rect.bottom);
+    pDC->DrawTextW(L"--", -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    pDC->SetTextColor(old_text_color);
+    pDC->SetBkMode(old_bk_mode);
+}
+
+void DrawKimiCodeOverview(CDC* pDC, int x, int y, int w, int h, bool dark_mode)
+{
+    if (pDC == nullptr || w <= 0 || h <= 0)
+        return;
+
+    const UsageDrawStyle style = GetUsageDrawStyle(UsageProvider::KimiCode, dark_mode);
+    const CRect item_rect = StableContentRect(x, y, w, h);
+    if (item_rect.IsRectEmpty())
+        return;
+
+    const int icon_size = max(10, min(14, item_rect.Height() - 2));
+    const int icon_top = item_rect.top + (item_rect.Height() - icon_size) / 2;
+    DrawProviderMark(pDC, UsageProvider::KimiCode, CRect(item_rect.left, icon_top, item_rect.left + icon_size, icon_top + icon_size), style.fill);
+
+    const UsageMetric five_hour = g_usage_core.GetMetric(UsageWindow::Kimi5h);
+    const UsageMetric seven_day = g_usage_core.GetMetric(UsageWindow::Kimi7d);
+    std::vector<UsageHistoryPoint> five_hour_history;
+    for (const auto& point : g_usage_core.GetHistory(UsageWindow::Kimi5h))
+        five_hour_history.push_back({ point.timestamp_unix_seconds, point.percentage });
+    std::vector<UsageHistoryPoint> seven_day_history;
+    for (const auto& point : g_usage_core.GetHistory(UsageWindow::Kimi7d))
+        seven_day_history.push_back({ point.timestamp_unix_seconds, point.percentage });
+
+    const CRect lane_rect(item_rect.left + icon_size + 4, item_rect.top, item_rect.right, item_rect.bottom);
+    const COLORREF seven_day_color = dark_mode ? RGB(198, 198, 198) : RGB(126, 126, 126);
+    DrawUsageHistoryLane(pDC, lane_rect, style, L"", seven_day.available, seven_day_history,
+        7LL * 24LL * 60LL * 60LL, seven_day_color);
+    DrawUsageHistoryLane(pDC, lane_rect, style, L"", five_hour.available, five_hour_history,
+        5LL * 60LL * 60LL, style.fill);
+
+    const std::wstring five_hour_text = FormatDisplayedPercentage(five_hour.available, five_hour.percentage);
+    const std::wstring five_hour_reset_text = FormatTimeUntilReset(five_hour.reset_at_unix_seconds);
+    const std::wstring seven_day_text = FormatDisplayedPercentage(seven_day.available, seven_day.percentage);
+    const UsageTextColumns columns = GetUsageTextColumns(
+        pDC, lane_rect.left + 3, five_hour_text, five_hour_reset_text, L"--", seven_day_text, seven_day_text);
+
+    const int old_bk_mode = pDC->SetBkMode(TRANSPARENT);
+    CRect text_rect(lane_rect.left, lane_rect.top, lane_rect.right - 3, lane_rect.bottom);
+    COLORREF old_text_color = pDC->SetTextColor(five_hour.available ? style.text_on_track : style.unavailable_text);
+    text_rect.left = columns.five_hour_left;
+    pDC->DrawTextW(five_hour_text.c_str(), -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    pDC->SetTextColor(style.text_on_track);
+    text_rect.left = columns.first_separator_left;
+    pDC->DrawTextW(L"/", -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    pDC->SetTextColor(five_hour.available ? style.text_on_track : style.unavailable_text);
+    text_rect.left = columns.five_hour_reset_left;
+    pDC->DrawTextW(five_hour_reset_text.c_str(), -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+    if (seven_day.available)
+    {
+        pDC->SetTextColor(style.text_on_track);
+        text_rect.left = columns.second_separator_left;
+        pDC->DrawTextW(L"/", -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        pDC->SetTextColor(seven_day_color);
+        text_rect.left = columns.weekly_left;
+        pDC->DrawTextW(seven_day_text.c_str(), -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        pDC->SetTextColor(style.text_on_track);
+        text_rect.left = columns.third_separator_left;
+        pDC->DrawTextW(L"/", -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        pDC->SetTextColor(seven_day_color);
+        text_rect.left = columns.reset_left;
+        const std::wstring weekly_reset_text = FormatTimeUntilReset(seven_day.reset_at_unix_seconds);
+        pDC->DrawTextW(weekly_reset_text.c_str(), -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 
     pDC->SetTextColor(old_text_color);
@@ -1083,6 +1227,8 @@ const wchar_t* CZCodeUsageItem::GetItemValueText() const
 {
     const UsageMetric seven_day = g_usage_core.GetMetric(UsageWindow::ZCode7d);
     const UsageMetric five_hour = g_usage_core.GetMetric(UsageWindow::ZCode5h);
+    if (!five_hour.available && !seven_day.available)
+        return L"--";
     m_value_text_cache = FormatDisplayedPercentage(five_hour.available, five_hour.percentage);
     m_value_text_cache += L" / ";
     m_value_text_cache += FormatTimeUntilReset(five_hour.reset_at_unix_seconds);
@@ -1107,16 +1253,14 @@ bool CZCodeUsageItem::IsCustomDraw() const
 
 int CZCodeUsageItem::GetItemWidth() const
 {
-    return 136;
+    const bool available = g_usage_core.GetMetric(UsageWindow::ZCode5h).available
+        || g_usage_core.GetMetric(UsageWindow::ZCode7d).available;
+    return available ? 136 : 36;
 }
 
-int CZCodeUsageItem::GetItemWidthEx(void* hDC) const
+int CZCodeUsageItem::GetItemWidthEx(void* /*hDC*/) const
 {
-    CDC* pDC = CDC::FromHandle(static_cast<HDC>(hDC));
-    if (pDC == nullptr)
-        return GetItemWidth();
-
-    return 136;
+    return GetItemWidth();
 }
 
 void CZCodeUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode)
@@ -1125,7 +1269,89 @@ void CZCodeUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_
     if (pDC == nullptr || w <= 0 || h <= 0)
         return;
 
+    if (!g_usage_core.GetMetric(UsageWindow::ZCode5h).available
+        && !g_usage_core.GetMetric(UsageWindow::ZCode7d).available)
+    {
+        DrawUnavailableProvider(pDC, UsageProvider::ZCode, dark_mode, x, y, w, h);
+        return;
+    }
     DrawZCodeOverview(pDC, x, y, w, h, dark_mode);
+}
+
+CKimiCodeUsageItem::CKimiCodeUsageItem(UsageWindow window)
+    : m_window(window)
+{
+}
+
+const wchar_t* CKimiCodeUsageItem::GetItemName() const
+{
+    return L"KimiCode Usage";
+}
+
+const wchar_t* CKimiCodeUsageItem::GetItemId() const
+{
+    return L"BetterKimiCodeUsage5Hours";
+}
+
+const wchar_t* CKimiCodeUsageItem::GetItemLableText() const
+{
+    return L"Kimi";
+}
+
+const wchar_t* CKimiCodeUsageItem::GetItemValueText() const
+{
+    const UsageMetric five_hour = g_usage_core.GetMetric(UsageWindow::Kimi5h);
+    const UsageMetric seven_day = g_usage_core.GetMetric(UsageWindow::Kimi7d);
+    if (!five_hour.available && !seven_day.available)
+        return L"--";
+    m_value_text_cache = FormatDisplayedPercentage(five_hour.available, five_hour.percentage);
+    m_value_text_cache += L" / ";
+    m_value_text_cache += FormatTimeUntilReset(five_hour.reset_at_unix_seconds);
+    if (seven_day.available)
+    {
+        m_value_text_cache += L" / ";
+        m_value_text_cache += FormatDisplayedPercentage(true, seven_day.percentage);
+        m_value_text_cache += L" / ";
+        m_value_text_cache += FormatTimeUntilReset(seven_day.reset_at_unix_seconds);
+    }
+    return m_value_text_cache.c_str();
+}
+
+const wchar_t* CKimiCodeUsageItem::GetItemValueSampleText() const
+{
+    return L"99.9% / 4h / 99.9% / 7d";
+}
+
+bool CKimiCodeUsageItem::IsCustomDraw() const
+{
+    return true;
+}
+
+int CKimiCodeUsageItem::GetItemWidth() const
+{
+    if (g_usage_core.GetMetric(UsageWindow::Kimi7d).available)
+        return 136;
+    return g_usage_core.GetMetric(UsageWindow::Kimi5h).available ? 76 : 36;
+}
+
+int CKimiCodeUsageItem::GetItemWidthEx(void* /*hDC*/) const
+{
+    return GetItemWidth();
+}
+
+void CKimiCodeUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode)
+{
+    CDC* pDC = CDC::FromHandle(static_cast<HDC>(hDC));
+    if (pDC == nullptr || w <= 0 || h <= 0)
+        return;
+
+    if (!g_usage_core.GetMetric(UsageWindow::Kimi5h).available
+        && !g_usage_core.GetMetric(UsageWindow::Kimi7d).available)
+    {
+        DrawUnavailableProvider(pDC, UsageProvider::KimiCode, dark_mode, x, y, w, h);
+        return;
+    }
+    DrawKimiCodeOverview(pDC, x, y, w, h, dark_mode);
 }
 
 CBetterTrafficMonitorAiUsagePlugin& CBetterTrafficMonitorAiUsagePlugin::Instance()
@@ -1136,11 +1362,12 @@ CBetterTrafficMonitorAiUsagePlugin& CBetterTrafficMonitorAiUsagePlugin::Instance
 
 IPluginItem* CBetterTrafficMonitorAiUsagePlugin::GetItem(int index)
 {
-    IPluginItem* const items[] = { &m_five_hour_item, &m_codex_seven_day_item, &m_zcode_five_hour_item };
+    IPluginItem* const items[] = { &m_five_hour_item, &m_codex_seven_day_item, &m_zcode_five_hour_item, &m_kimi_code_item };
     const bool shown[] = {
         g_show_claude.load(std::memory_order_relaxed),
         g_show_codex.load(std::memory_order_relaxed),
         g_show_zcode.load(std::memory_order_relaxed),
+        g_show_kimi_code.load(std::memory_order_relaxed),
     };
     int visible = 0;
     for (size_t provider = 0; provider < sizeof(items) / sizeof(items[0]); ++provider)
@@ -1175,6 +1402,7 @@ void CBetterTrafficMonitorAiUsagePlugin::OnInitialize(ITrafficMonitor* pApp)
     g_show_claude.store(GetPrivateProfileIntW(L"Display", L"ShowClaude", 1, m_config_path.c_str()) != 0, std::memory_order_relaxed);
     g_show_codex.store(GetPrivateProfileIntW(L"Display", L"ShowCodex", 1, m_config_path.c_str()) != 0, std::memory_order_relaxed);
     g_show_zcode.store(GetPrivateProfileIntW(L"Display", L"ShowZCode", 1, m_config_path.c_str()) != 0, std::memory_order_relaxed);
+    g_show_kimi_code.store(GetPrivateProfileIntW(L"Display", L"ShowKimiCode", 1, m_config_path.c_str()) != 0, std::memory_order_relaxed);
 
     const int peak_enabled = GetPrivateProfileIntW(L"ZCode", L"PeakEnabled", 1, m_config_path.c_str());
     const int peak_start = GetPrivateProfileIntW(L"ZCode", L"PeakStartMinute", 9 * 60, m_config_path.c_str());
@@ -1211,6 +1439,7 @@ ITMPlugin::OptionReturn CBetterTrafficMonitorAiUsagePlugin::ShowOptionsDialog(vo
     const bool current_show_claude = g_show_claude.load(std::memory_order_relaxed);
     const bool current_show_codex = g_show_codex.load(std::memory_order_relaxed);
     const bool current_show_zcode = g_show_zcode.load(std::memory_order_relaxed);
+    const bool current_show_kimi_code = g_show_kimi_code.load(std::memory_order_relaxed);
     CDisplayOptionsDialog dialog(
         static_cast<int>(current_graph),
         static_cast<int>(current_layout),
@@ -1224,6 +1453,7 @@ ITMPlugin::OptionReturn CBetterTrafficMonitorAiUsagePlugin::ShowOptionsDialog(vo
         current_show_claude,
         current_show_codex,
         current_show_zcode,
+        current_show_kimi_code,
         CWnd::FromHandle(static_cast<HWND>(hParent)));
     if (dialog.DoModal() != IDOK)
         return OR_OPTION_UNCHANGED;
@@ -1240,6 +1470,7 @@ ITMPlugin::OptionReturn CBetterTrafficMonitorAiUsagePlugin::ShowOptionsDialog(vo
     const bool chosen_show_claude = dialog.ShowClaude();
     const bool chosen_show_codex = dialog.ShowCodex();
     const bool chosen_show_zcode = dialog.ShowZCode();
+    const bool chosen_show_kimi_code = dialog.ShowKimiCode();
     if (chosen_graph == current_graph && chosen_layout == current_layout && chosen_color == current_color
         && chosen_claude_weekly_first == current_claude_weekly_first
         && chosen_peak_enabled == current_peak_enabled
@@ -1249,7 +1480,8 @@ ITMPlugin::OptionReturn CBetterTrafficMonitorAiUsagePlugin::ShowOptionsDialog(vo
         && chosen_peak_weekdays == current_peak_weekdays
         && chosen_show_claude == current_show_claude
         && chosen_show_codex == current_show_codex
-        && chosen_show_zcode == current_show_zcode)
+        && chosen_show_zcode == current_show_zcode
+        && chosen_show_kimi_code == current_show_kimi_code)
         return OR_OPTION_UNCHANGED;
 
     g_graph_display_mode.store(chosen_graph, std::memory_order_relaxed);
@@ -1264,6 +1496,7 @@ ITMPlugin::OptionReturn CBetterTrafficMonitorAiUsagePlugin::ShowOptionsDialog(vo
     g_show_claude.store(chosen_show_claude, std::memory_order_relaxed);
     g_show_codex.store(chosen_show_codex, std::memory_order_relaxed);
     g_show_zcode.store(chosen_show_zcode, std::memory_order_relaxed);
+    g_show_kimi_code.store(chosen_show_kimi_code, std::memory_order_relaxed);
     if (!m_config_path.empty())
     {
         WritePrivateProfileStringW(L"Display", L"Mode", chosen_graph == GraphDisplayMode::Used ? L"1" : L"0", m_config_path.c_str());
@@ -1273,6 +1506,7 @@ ITMPlugin::OptionReturn CBetterTrafficMonitorAiUsagePlugin::ShowOptionsDialog(vo
         WritePrivateProfileStringW(L"Display", L"ShowClaude", chosen_show_claude ? L"1" : L"0", m_config_path.c_str());
         WritePrivateProfileStringW(L"Display", L"ShowCodex", chosen_show_codex ? L"1" : L"0", m_config_path.c_str());
         WritePrivateProfileStringW(L"Display", L"ShowZCode", chosen_show_zcode ? L"1" : L"0", m_config_path.c_str());
+        WritePrivateProfileStringW(L"Display", L"ShowKimiCode", chosen_show_kimi_code ? L"1" : L"0", m_config_path.c_str());
         WritePrivateProfileStringW(L"ZCode", L"PeakEnabled", chosen_peak_enabled ? L"1" : L"0", m_config_path.c_str());
         WritePrivateProfileStringW(L"ZCode", L"PeakStartMinute", std::to_wstring(chosen_peak_start).c_str(), m_config_path.c_str());
         WritePrivateProfileStringW(L"ZCode", L"PeakEndMinute", std::to_wstring(chosen_peak_end).c_str(), m_config_path.c_str());
@@ -1291,7 +1525,7 @@ const wchar_t* CBetterTrafficMonitorAiUsagePlugin::GetInfo(PluginInfoIndex index
         value = L"Better TrafficMonitor AI Usage";
         break;
     case TMI_DESCRIPTION:
-        value = L"Local Claude Desktop, Codex, and ZCode usage limits for TrafficMonitor.";
+        value = L"Claude, Codex, ZCode, and Kimi Code usage limits for TrafficMonitor.";
         break;
     case TMI_AUTHOR:
         value = L"QQRM";
@@ -1300,7 +1534,7 @@ const wchar_t* CBetterTrafficMonitorAiUsagePlugin::GetInfo(PluginInfoIndex index
         value = L"Copyright (C) 2026 Better TrafficMonitor AI Usage contributors";
         break;
     case TMI_VERSION:
-        value = L"1.8.4";
+        value = L"1.9.2";
         break;
     case TMI_URL:
         value = L"https://github.com/qqrm/better-trafficmonitor-ai-usage-plugin";
@@ -1322,6 +1556,7 @@ const wchar_t* CBetterTrafficMonitorAiUsagePlugin::GetTooltipInfo()
     const bool show_claude = g_show_claude.load(std::memory_order_relaxed);
     const bool show_codex = g_show_codex.load(std::memory_order_relaxed);
     const bool show_zcode = g_show_zcode.load(std::memory_order_relaxed);
+    const bool show_kimi_code = g_show_kimi_code.load(std::memory_order_relaxed);
     m_tooltip_text_cache.clear();
     if (show_claude)
     {
@@ -1359,6 +1594,20 @@ const wchar_t* CBetterTrafficMonitorAiUsagePlugin::GetTooltipInfo()
         m_tooltip_text_cache += L"\nZCode 7d resets: " + FormatResetTime(zcode_seven_day.reset_at_unix_seconds);
         m_tooltip_text_cache += L"\nZCode 5h resets: " + FormatResetTime(snapshot.zcode_next_reset_at_unix_seconds);
         m_tooltip_text_cache += L"\nZCode rates: " + FormatZCodePeakStatus();
+    }
+    if (show_kimi_code)
+    {
+        const UsageMetric kimi_five_hour = metric(snapshot.kimi_5h);
+        const UsageMetric kimi_seven_day = metric(snapshot.kimi_7d);
+        if (!m_tooltip_text_cache.empty())
+            m_tooltip_text_cache += L"\n\n";
+        m_tooltip_text_cache += L"Kimi Code 5h: " + FormatKimiCodeLimitDetails(kimi_five_hour);
+        m_tooltip_text_cache += L"; resets: " + FormatResetTime(kimi_five_hour.reset_at_unix_seconds);
+        if (kimi_seven_day.available)
+        {
+            m_tooltip_text_cache += L"\nKimi Code 7d: " + FormatKimiCodeLimitDetails(kimi_seven_day);
+            m_tooltip_text_cache += L"; resets: " + FormatResetTime(kimi_seven_day.reset_at_unix_seconds);
+        }
     }
     if (m_tooltip_text_cache.empty())
         m_tooltip_text_cache = L"All providers are hidden";

@@ -6,7 +6,7 @@ publish = false
 license = "MIT"
 
 [dev-dependencies]
-usage_core = { version = "=1.8.4", path = "../usage_core" }
+usage_core = { version = "=1.9.2", path = "../usage_core" }
 
 [build-dependencies]
 cc = "1"
