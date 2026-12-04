@@ -59,6 +59,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 
 The installable ZIP and SHA-256 checksum are written to `dist\`.
 
+For production-bound contract tests, compiled fault controls and the independent
+mutation audit, see [Validation](docs/VALIDATION.md).
+
 ## Privacy
 
 The usage core performs bounded local file reads and calls the OpenAI, z.ai, and Kimi Code usage endpoints with credentials already stored by their respective clients. HTTPS uses rustls, not Windows SSPI/Schannel. Credentials are not copied into plug-in settings or diagnostics; they are sent only to the respective provider. The plug-in does not start a Codex or Kimi Code subprocess, invoke a browser, refresh OAuth tokens, or modify authentication files.
